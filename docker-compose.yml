@@ -1,0 +1,130 @@
+# 固定 Compose 项目名：服务器上 1.0 的数据 volume 前缀是 pet-system（pet-system_mysql_data），
+# 若不固定会按目录名生成新前缀导致挂上空库、老数据丢失
+name: pet-system
+
+services:
+  # ==================== MySQL 数据库 ====================
+  mysql:
+    image: mysql:8.0
+    container_name: pet-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-pet_root_2026}
+      MYSQL_DATABASE: pet_db
+      MYSQL_USER: ${MYSQL_APP_USER:-petuser}
+      MYSQL_PASSWORD: ${MYSQL_APP_PASSWORD:-petpass2026}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./deploy/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    networks:
+      - pet-net
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "${MYSQL_APP_USER:-petuser}", "-p${MYSQL_APP_PASSWORD:-petpass2026}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    command: >
+      --default-authentication-plugin=mysql_native_password
+      --innodb-buffer-pool-size=64M
+      --innodb-log-file-size=32M
+      --innodb-flush-log-at-trx-commit=0
+      --innodb-flush-method=O_DIRECT
+      --max-connections=30
+      --performance-schema=OFF
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+
+  # ==================== Redis 缓存 ====================
+  # 登录限流、refresh token、JWT 黑名单、短信验证码均依赖 Redis，生产必须启用
+  redis:
+    image: redis:7-alpine
+    container_name: pet-redis
+    restart: always
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?请在 .env 中配置 REDIS_PASSWORD}", "--maxmemory", "48mb", "--maxmemory-policy", "allkeys-lru", "--appendonly", "no"]
+    networks:
+      - pet-net
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:?请在 .env 中配置 REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ==================== Spring Boot 后端 ====================
+  backend:
+    build:
+      context: .
+      dockerfile: backend.Dockerfile
+    container_name: pet-backend
+    restart: always
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/pet_db?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=UTF-8
+      SPRING_DATASOURCE_USERNAME: ${MYSQL_APP_USER:-petuser}
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_APP_PASSWORD:-petpass2026}
+      SPRING_DATASOURCE_DRIVER_CLASS_NAME: com.mysql.cj.jdbc.Driver
+      UPLOAD_PATH: /app/uploads/
+      # ===== 敏感配置：从项目根目录 .env 文件读取后注入容器 =====
+      JWT_SECRET: ${JWT_SECRET:?请在 .env 中配置 JWT_SECRET}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 中配置 REDIS_PASSWORD}
+      MAIL_HOST: ${MAIL_HOST:-smtp.qq.com}
+      MAIL_PORT: ${MAIL_PORT:-587}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      ALIYUN_SMS_ACCESS_KEY_ID: ${ALIYUN_SMS_ACCESS_KEY_ID:-}
+      ALIYUN_SMS_ACCESS_KEY_SECRET: ${ALIYUN_SMS_ACCESS_KEY_SECRET:-}
+      ALIYUN_SMS_ENDPOINT: ${ALIYUN_SMS_ENDPOINT:-dypnsapi.aliyuncs.com}
+      ALIYUN_SMS_SIGN_NAME: ${ALIYUN_SMS_SIGN_NAME:-}
+      # ===== 生产环境关闭 API 文档与 SQL 日志 =====
+      SWAGGER_ENABLED: "false"
+      SQL_LOG_IMPL: org.apache.ibatis.logging.nologging.NoLoggingImpl
+    volumes:
+      - upload_data:/app/uploads
+    networks:
+      - pet-net
+    deploy:
+      resources:
+        limits:
+          memory: 300M
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["java", "-Xms96m", "-Xmx192m", "-XX:MaxMetaspaceSize=96m", "-jar", "/app/app.jar"]
+
+  # ==================== Nginx 前端 + 反向代理 ====================
+  nginx:
+    build:
+      context: .
+      dockerfile: frontend.Dockerfile
+    container_name: pet-nginx
+    restart: always
+    ports:
+      - "80:80"
+    networks:
+      - pet-net
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+    depends_on:
+      - backend
+
+networks:
+  pet-net:
+    driver: bridge
+
+volumes:
+  mysql_data:    # MySQL 数据持久化
+  upload_data:   # 上传图片持久化
