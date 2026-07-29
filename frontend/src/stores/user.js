@@ -10,10 +10,17 @@ export const useUserStore = defineStore('user', () => {
   const isLoggedIn = computed(() => !!token.value && role.value !== -1)
   const isAdmin = computed(() => role.value === 1)
 
+  // 解码 JWT payload（JWT 用 Base64URL 编码，且需按 UTF-8 还原，否则中文用户名会解码失败）
+  function decodePayload(jwt) {
+    const base64 = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0))
+    return JSON.parse(new TextDecoder('utf-8').decode(bytes))
+  }
+
   // 从 JWT 中解析用户信息
   function parseToken(jwt) {
     try {
-      const payload = JSON.parse(atob(jwt.split('.')[1]))
+      const payload = decodePayload(jwt)
       return { username: payload.username, role: payload.role, exp: payload.exp }
     } catch {
       return null
@@ -22,8 +29,7 @@ export const useUserStore = defineStore('user', () => {
 
   function isTokenExpired(jwt) {
     try {
-      const payload = JSON.parse(atob(jwt.split('.')[1]))
-      return payload.exp * 1000 < Date.now()
+      return decodePayload(jwt).exp * 1000 < Date.now()
     } catch {
       return true
     }
