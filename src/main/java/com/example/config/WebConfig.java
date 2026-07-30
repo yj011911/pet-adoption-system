@@ -22,7 +22,7 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry){
         registry.addInterceptor(jwtInterceptor)
                 .addPathPatterns("/pets/**", "/auth/**", "/users/**", "/favorites/**", "/comments/**", "/announcements/**", "/species/**", "/posts/**", "/stats/**", "/notifications/**", "/appointments/**")
-                .excludePathPatterns("/auth/login","/auth/register","/index.html","/","/announcements/published","/sms/**");    // 放行登录、注册、首页、公告列表
+                .excludePathPatterns("/auth/login","/auth/register","/auth/refresh","/auth/reset-password-sms","/index.html","/","/announcements/published","/sms/**");    // 放行登录、注册、刷新Token、短信重置密码、首页、公告列表
     }
 
     @Override
